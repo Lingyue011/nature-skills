@@ -83,11 +83,34 @@ whole slab envelope. Side-view occlusion can otherwise hide the centre.
 
 ## Composition and delivery
 
+For a mixed experimental/model/deformation plate, compare the projected slab or
+member **body bounds** before matching display sizes. Equal raster widths may
+produce unequal bodies because one image contains a large inset or colour bar.
+Match intended subject widths and visual centres, then reflow labels and insets
+into available white space. Do not distort an image or its deformation vector.
+Across schematics this is visual balancing, not a shared physical scale; within
+one deformation's oblique/side pair, retain equal pixels per geometry unit.
+
+Review the complete plate before repeatedly polishing isolated panels. In the
+civil-engineering workflow, multi-panel manuscript composites are assembled in
+**editable PowerPoint (`.pptx`)** by default: deliver clean standalone 600-dpi
+panel PNGs without baked-in `(a)`/`(b)` labels or shared legends when they will
+be composed in `.pptx`, and use concise standard academic terminology in legend
+and colour-bar labels (no internal version/run codes). When a task explicitly
+requests a Python-assembled static plate, retain one accepted composition as the
+source of both overview and standalone panels and export the same artists with
+other groups hidden, including each panel's own legend, axis labels and caption.
+Recompute complete text bounds after drawing at **each actual output DPI**;
+include axis titles and units explicitly. Inspect border-touching content rather
+than dismissing a small pixel count as harmless.
+
 Use white backgrounds, Times New Roman for English/numbers, italic variables,
 upright units and a readable right-side colour bar when suitable. Default to
 600-dpi PNG plus a preview. At the intended placement width aim for at least
 10-pt effective text; DPI alone does not make text larger. Compute effective
 font size from the **final fitted canvas width**, not the initial figure size.
+If the user permits smaller depth labels or another auxiliary role, record the
+role and its effective size separately; do not shrink the entire plate to match.
 
 Minimize whitespace using rendered bounds and small physical padding, while
 preserving plot areas, aspect and text clearance. Crop only exterior background;

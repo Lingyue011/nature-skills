@@ -62,11 +62,30 @@ X/Y arrows at the oblique corner correspond to `View along +Y` beside the side
 view. It uses the actual centre signed annotation w=-170.5mm even though colour
 is absolute. Both view directions and the unit deformation scale stay explicit.
 
+## Composite and independent-panel lessons
+
+The six-panel plate combines experiment, model and deformation above two thermal
+overlays and the displacement comparison. Matching the complete image widths
+initially made the numerical slab too small because its section and text used
+much of the image canvas. Matching projected **slab-body** widths and aligning
+their centres, then moving the section/labels, corrected the imbalance. This
+does not imply common physical scale across those different schematics; the
+deformation's own two views still retain equal physical scale and warp factor1.
+
+The user allowed smaller depth text to fit the full heading on one line and
+later placed it below the Test/FVM legend. That exception did not reduce the
+remaining plate typography. The independent panels were exported from the same
+accepted plate artists. A first displacement export clipped the rotated `(mm)`
+unit despite only nine edge pixels; measuring axis labels explicitly after a
+draw at each actual export DPI fixed it without changing data or the overview.
+
 ## Deliverables and limits
 
 Keep actual source fields local when images/large results are excluded from Git.
 Publish reusable skill/code separately. Retain PVSM, raw renders, QA, scripts,
 input hashes and versioned PNGs; do not replace a previous manifest to disguise
 a new image as an old one. In the motivating project these are under
-paper/figures/HD12/deformation_180min_abs_side_v05_20261102 with ROOT_REVIEW.json.
-That local evidence path is provenance, not a runtime dependency of this skill.
+paper/figures/HD12/final/ after dependency consolidation, with organization reviews
+under docs/hd12_figure_retention_20261103_01/. Earlier dated directories are mapped
+in the preserved move ledgers. These local paths are provenance, not runtime
+dependencies of this skill.
