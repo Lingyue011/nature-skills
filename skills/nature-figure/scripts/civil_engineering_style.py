@@ -16,6 +16,7 @@ from matplotlib.lines import Line2D
 from matplotlib.text import Text
 
 MM_PER_INCH = 25.4
+PLOT_FRAME_HEIGHT_TO_WIDTH = 0.85
 TEST_BLACK = "#000000"
 FE_DARK_RED = "#8B1E2D"
 ZERO_GRAY = "#A6A6A6"
