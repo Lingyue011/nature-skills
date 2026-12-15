@@ -1,0 +1,142 @@
+{
+  "schema_version": 1,
+  "status": "default reference only",
+  "instructions": "Verify the official author guide and submission portal for the selected manuscript type before using any number as a release gate. Null means consult the journal. A one-page cover letter is a workflow target.",
+  "profiles": [
+    {
+      "id": "engineering-structures",
+      "title": "Engineering Structures",
+      "publisher": "Elsevier",
+      "aliases": [
+        "Eng. Struct."
+      ],
+      "issns": [
+        "0141-0296"
+      ],
+      "scope_hint": "Structures, structural mechanics, and analysis/design at member or system scale",
+      "official_guide": "https://www.sciencedirect.com/journal/engineering-structures/publish/guide-for-authors",
+      "draft_defaults": {
+        "abstract_max_words": 250,
+        "highlights": {
+          "min_items": 3,
+          "max_items": 5,
+          "max_chars_per_item": 85
+        },
+        "article_limits": "Verify article type, online submission fields, anonymity and SI requirements.",
+        "cover_letter_target_pages": 1
+      }
+    },
+    {
+      "id": "thin-walled-structures",
+      "title": "Thin-Walled Structures",
+      "publisher": "Elsevier",
+      "aliases": [
+        "Thin-Walled Struct."
+      ],
+      "issns": [
+        "0263-8231"
+      ],
+      "scope_hint": "Thin-walled behavior, buckling, and slender structural members",
+      "official_guide": "https://www.sciencedirect.com/journal/thin-walled-structures/publish/guide-for-authors",
+      "draft_defaults": {
+        "abstract_max_words": 250,
+        "highlights": {
+          "min_items": 3,
+          "max_items": 5,
+          "max_chars_per_item": 85
+        },
+        "article_limits": "Verify article type, online submission fields, anonymity and SI requirements.",
+        "cover_letter_target_pages": 1
+      }
+    },
+    {
+      "id": "journal-of-constructional-steel-research",
+      "title": "Journal of Constructional Steel Research",
+      "publisher": "Elsevier",
+      "aliases": [
+        "J. Constr. Steel Res."
+      ],
+      "issns": [
+        "0143-974X"
+      ],
+      "scope_hint": "Steel construction, members, connections, composite systems, and design",
+      "official_guide": "https://www.sciencedirect.com/journal/journal-of-constructional-steel-research/publish/guide-for-authors",
+      "draft_defaults": {
+        "abstract_max_words": 250,
+        "highlights": {
+          "min_items": 3,
+          "max_items": 5,
+          "max_chars_per_item": 85
+        },
+        "article_limits": "Verify article type, online submission fields, anonymity and SI requirements.",
+        "cover_letter_target_pages": 1
+      }
+    },
+    {
+      "id": "journal-of-building-engineering",
+      "title": "Journal of Building Engineering",
+      "publisher": "Elsevier",
+      "aliases": [
+        "J. Build. Eng."
+      ],
+      "issns": [
+        "2352-7102"
+      ],
+      "scope_hint": "Building-scale engineering, materials, construction, and performance",
+      "official_guide": "https://www.sciencedirect.com/journal/journal-of-building-engineering/publish/guide-for-authors",
+      "draft_defaults": {
+        "abstract_max_words": 250,
+        "highlights": {
+          "min_items": 3,
+          "max_items": 5,
+          "max_chars_per_item": 85
+        },
+        "article_limits": "Verify article type, online submission fields, anonymity and SI requirements.",
+        "cover_letter_target_pages": 1
+      }
+    },
+    {
+      "id": "earthquake-engineering-and-structural-dynamics",
+      "title": "Earthquake Engineering & Structural Dynamics",
+      "publisher": "Wiley",
+      "aliases": [
+        "EESD",
+        "Earthq. Eng. Struct. Dyn."
+      ],
+      "issns": [
+        "0098-8847",
+        "1096-9845"
+      ],
+      "scope_hint": "Earthquake response and structural dynamics",
+      "official_guide": "https://onlinelibrary.wiley.com/page/journal/10969845/homepage/forauthors.html",
+      "draft_defaults": {
+        "abstract_max_words": null,
+        "highlights": null,
+        "article_limits": "Check article-specific length, author guidelines, and any applicable data-driven methods policy.",
+        "cover_letter_target_pages": 1
+      }
+    },
+    {
+      "id": "asce-journal-of-structural-engineering",
+      "title": "Journal of Structural Engineering",
+      "publisher": "ASCE",
+      "aliases": [
+        "J. Struct. Eng.",
+        "ASCE JSE"
+      ],
+      "issns": [
+        "0733-9445",
+        "1943-541X"
+      ],
+      "scope_hint": "Structural analysis, behavior, materials, design, and engineering practice",
+      "official_guide": "https://ascelibrary.org/author-center/preparing-manuscript",
+      "official_journal": "https://ascelibrary.org/journal/jsendh",
+      "draft_defaults": {
+        "abstract_max_words": null,
+        "highlights": null,
+        "article_limits": "Check abstract and length by article type, Practical Applications, Data Availability Statement, and supplement placement.",
+        "cover_letter_target_pages": 1
+      }
+    }
+  ]
+}

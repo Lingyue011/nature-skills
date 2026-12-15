@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "source_freeze": {
+    "id": "frozen-analysis-v1",
+    "sha256_manifest": "evidence/source-sha256.json"
+  },
+  "metrics": [
+    {
+      "metric_id": "peak_resistance_relative_error",
+      "definition": "Absolute model minus measured peak resistance divided by the magnitude of the measured peak, expressed as percent",
+      "unit": "%",
+      "direction": "positive loading",
+      "denominator": "absolute measured peak resistance",
+      "missing_data": "NA if the comparison window does not contain a measured peak",
+      "aggregation": "arithmetic mean across eligible specimens"
+    }
+  ],
+  "claims": [
+    {
+      "claim_id": "result-peak-01",
+      "locations": [
+        "abstract quantitative result",
+        "section 4.2",
+        "table-02:row-mean:column-error"
+      ],
+      "metric_id": "peak_resistance_relative_error",
+      "stage_id": "frozen-model-evaluation",
+      "case_set_id": "independent-series-a",
+      "evidence_role": "independent validation",
+      "window": {
+        "id": "shared-loading-window",
+        "start": "first recorded load step",
+        "end": "last shared load step",
+        "inclusion": "matched experimental and model steps only"
+      },
+      "source": {
+        "file": "evidence/response-metrics.csv",
+        "row_key": "group=independent-series-a; window=shared-loading-window",
+        "column": "peak_error_mean_pct",
+        "sha256": null
+      },
+      "sample_count": 4,
+      "value_unrounded": 6.1384,
+      "printed": "6.14%",
+      "rounding": "two decimal places",
+      "scope": "illustrative values; replace with verified results",
+      "verification": "pending"
+    }
+  ]
+}

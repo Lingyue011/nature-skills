@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "paper_id": "example-manuscript",
+  "article_type": "research article",
+  "language": "en",
+  "target_journal": {
+    "preset_id": "engineering-structures",
+    "official_url": null,
+    "verified_on": null,
+    "confirmed_rules": {
+      "abstract_max_words": null,
+      "highlights_min_items": null,
+      "highlights_max_items": null,
+      "highlights_max_chars": null,
+      "body_page_limit": null,
+      "word_limit": null,
+      "anonymity": null,
+      "required_files": [],
+      "required_statements": []
+    }
+  },
+  "inputs": {
+    "manuscript": "inputs/draft.docx",
+    "supplement": "inputs/supplement.docx",
+    "cover_letter": "inputs/cover-letter.docx",
+    "review_highlights": "inputs/highlights-review.docx",
+    "submission_highlights": "inputs/highlights-submission.docx",
+    "claims": "claims_and_metrics.json",
+    "assets": "assets_and_layout.json",
+    "sha256_manifest": "qa/input-sha256.json"
+  },
+  "layout": {
+    "page_size": "A4",
+    "margins_pt": {
+      "left": 66,
+      "right": 54,
+      "top": 72,
+      "bottom": 54
+    },
+    "body_font": "Times New Roman",
+    "body_pt": 12,
+    "table_cell_pt": 9.5,
+    "table_note_pt": 8.5,
+    "body_line_spacing": "double",
+    "full_width_mm": 168,
+    "blank_fraction_max": 0.35,
+    "blank_fraction_basis": "page",
+    "max_cover_pages": 1,
+    "body_pages_to_score": null
+  },
+  "citation": {
+    "zotero_collection_key": null,
+    "csl_style_id": null,
+    "supplement_numbering": "main-manuscript mapping"
+  },
+  "output": {
+    "stage": "stage",
+    "qa": "qa",
+    "release": "deliverables"
+  },
+  "approved_exceptions": [],
+  "release_qa": {
+    "candidate_sha256": null,
+    "previous_sha256": null,
+    "word_version": null,
+    "checks": {
+      "scientific": "pending",
+      "static_docx": "pending",
+      "native_word": "pending",
+      "zotero_refresh": "pending",
+      "visual": "pending",
+      "independent": "pending"
+    },
+    "rollback_note": null
+  }
+}

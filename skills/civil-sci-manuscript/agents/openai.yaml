@@ -1,0 +1,4 @@
+interface:
+  display_name: "Civil SCI Manuscript"
+  short_description: "Civil engineering SCI writing, figures, tables, and Word QA"
+  default_prompt: "Use $civil-sci-manuscript to plan, audit, or assemble a civil engineering SCI manuscript in Word with 1:1 figures, three-line tables, live Zotero citations, MathType equations, and Supplementary Material."

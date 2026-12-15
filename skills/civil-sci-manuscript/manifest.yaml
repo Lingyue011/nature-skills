@@ -1,0 +1,19 @@
+name: civil-sci-manuscript
+version: 1.0.0
+description: Guides civil engineering SCI manuscript planning, evidence-bound revision, journal adaptation, and Word production.
+references:
+  on_demand:
+    - condition: Writing rules, anti-defensive style, civil engineering terminology, and journal adaptation
+      path: references/civil_writing_and_terms.md
+    - condition: 1:1 physical figure sizing, typography floors, wide-aspect page compression, and figure QA
+      path: references/figure_1to1_typography.md
+    - condition: Word lxml XML preservation, three-line tables, Zotero live citation transplant, MathType 6.9, isolated COM and EMF fallback
+      path: references/word_zotero_mathtype_sop.md
+    - condition: Default reference profiles for major civil engineering SCI journals
+      path: references/journal_profiles.json
+scripts:
+  - script: scripts/audit_docx_health.py
+  - script: scripts/check_word_com_and_emf.ps1
+  - script: scripts/measure_page_whitespace.py
+  - script: scripts/normalize_tables.py
+  - script: scripts/zotero_tools.py

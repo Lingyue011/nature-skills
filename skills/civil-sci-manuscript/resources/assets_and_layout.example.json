@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "word_document": "inputs/draft.docx",
+  "physical_unit": "mm",
+  "figures": [
+    {
+      "asset_id": "figure-load-response",
+      "word_image_index": 1,
+      "caption_anchor": "Figure 1",
+      "target_document": "main",
+      "svg": "figures/load-response.svg",
+      "source_width_mm": 168,
+      "source_min_pt": null,
+      "min_effective_pt": 8.5,
+      "placed_width_mm": 168,
+      "placed_height_mm": null,
+      "placement_font_scale": null,
+      "embedded_sha256": null,
+      "no_text": false,
+      "panels": [
+        {
+          "panel_id": "primary-response",
+          "letter": "a",
+          "data_key": "measured-displacement"
+        },
+        {
+          "panel_id": "model-response",
+          "letter": "b",
+          "data_key": "predicted-displacement"
+        }
+      ],
+      "sources": {
+        "script": "analysis/plot_response.py",
+        "data": "evidence/response.csv",
+        "sha256": null
+      },
+      "typography_by_role_pt": {
+        "panel_title": 10.5,
+        "axis_title": 10,
+        "ticks": 9,
+        "legend": 9.5,
+        "annotations": 8.5
+      },
+      "exception": null
+    }
+  ],
+  "tables": [
+    {
+      "asset_id": "table-metrics",
+      "caption_anchor": "Table 1",
+      "target_document": "main",
+      "row_key": "specimen_id",
+      "column_keys": [
+        "model_id",
+        "metric_id",
+        "window_id"
+      ],
+      "data": "evidence/response-metrics.csv"
+    }
+  ],
+  "migration": [
+    {
+      "asset_id": "eq-integration",
+      "kind": "equation",
+      "source_anchor": "Equation (A.1)",
+      "destination_document": "supplement",
+      "destination_anchor": "Equation (S.1)",
+      "reference_strategy": "explicit cross-document label",
+      "ole_sha256": null,
+      "preview_sha256": null
+    }
+  ],
+  "word_layout": {
+    "body_pages": null,
+    "main_word_pages": null,
+    "supplement_word_pages": null,
+    "shared_boundary_pages": [],
+    "ink_masks_pt": {
+      "all": []
+    }
+  }
+}
