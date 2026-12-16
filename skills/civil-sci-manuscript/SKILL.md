@@ -56,6 +56,7 @@ description: Guides civil engineering SCI manuscript planning, evidence-bound re
 
 1. 每图维护面板字母 → 数据系列 → 原始数据索引。
 2. 导出定宽 PNG、可读文本 SVG 与 QA PDF，核对嵌入哈希。
+   定量轴框按 `0.850` 设计，在源图和 Word 置入端逐框验收 `H/W = 0.85 ± 0.03`。非定量面板逐项登记类别和豁免理由。
 3. 压图时优先横排、共享图例和缩短分图题，维持面板读序。
    实际置入尺寸下复验每种字号以及数学上下标。
 4. 表格用原生三线表。保留语义 ID、符号、单位、缺测与负号。
@@ -130,7 +131,7 @@ description: Guides civil engineering SCI manuscript planning, evidence-bound re
 | --- | --- |
 | 主张 | 源、阶段、样本、方向、分母及窗口可复算 |
 | 投稿文案 | 以稿型和官网规格核验，摘要用 Word 词数兜底 |
-| 图 | 物理 1:1 或批准例外，缩放后每类字体达标 |
+| 图 | 物理 1:1 或批准例外，缩放后每类字体达标，源图和 Word 逐框比例通过 |
 | 表 | 9.5/8.5 pt 三线表，无表区 OMML，逐格复核 |
 | 活引 | 键可回读，域与书目边界完整，显示一致 |
 | 公式 | 原生 OLE 及预览在位，书签、式号和引用可达 |

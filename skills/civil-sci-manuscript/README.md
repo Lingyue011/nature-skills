@@ -55,7 +55,7 @@ python -B -m pip install lxml 'Pillow>=10' 'PyMuPDF>=1.24.4'
 
 | 调用 | 说明 |
 | --- | --- |
-| `audit_docx_health.py --help` | `--assets` 加图源；`--require-figure-typography` 将未计入字号的有字图判为未通过。 |
+| `audit_docx_health.py --help` | `--assets` 加图源；`--require-figure-typography` 严验字号；`--figure-manifest` 启用源图与 Word 双端逐框 `0.85 ± 0.03` 比例硬门。 |
 | `normalize_tables.py --help` | 先审计；`--apply --output` 生成新候选与备份。 |
 | `zotero_tools.py probe --help` | 限量探测或按指定期刊统算；`--db` 指向独立 SQLite 文件。 |
 | `zotero_tools.py ingest --help` | 默认只预览；经授权才加 `--commit`。 |

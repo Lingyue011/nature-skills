@@ -32,6 +32,18 @@ NS = {
     "v": "urn:schemas-microsoft-com:vml",
 }
 DOC = "word/document.xml"
+STORY = re.compile(r"word/(?:document|header\d+|footer\d+|footnotes|endnotes|comments)\.xml")
+PIC = "{http://schemas.openxmlformats.org/drawingml/2006/picture}"
+SVG = "{http://www.w3.org/2000/svg}"
+EXEMPT_CATEGORIES = {"photo", "spatial_field", "schematic", "colorbar", "scale_bar", "table_graphic"}
+GEOMETRY_TOL_MM = 0.01
+NUMBER = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
+GEOMETRY_CSS = re.compile(
+    r"(?:^|[;{])\s*(?:[\w-]*transform[\w-]*|x|y|width|height|d|clip(?:-path|-rule)?|mask(?:-[\w-]+)?|"
+    r"filter|display|visibility|offset[\w-]*|all)\s*:|@import\b", re.I)
+PICTURES = (".//wp:inline[.//a:blip and not(ancestor::mc:Fallback)] | "
+            ".//wp:anchor[.//a:blip and not(ancestor::mc:Fallback)] | "
+            ".//v:shape[v:imagedata and not(ancestor::w:object) and not(ancestor::mc:Fallback)]")
 NOTE = r"^\s*(?:Table\s+notes?|Notes?)\s*[:.]"
 REFERENCES = r"^\s*(?:\d+(?:\.\d+)*\.?\s+)?(?:References|Bibliography|Works Cited)\s*$"
 AFTER_REFERENCES = r"^\s*(?:Appendix(?:\s|$)|Supplementary (?:Material|Information)\b|Supporting Information\b)"
@@ -371,15 +383,429 @@ def product(left, right):
     return a*e + c*f, b*e + d*f, a*g + c*h, b*g + d*h
 
 
-def audit_images(root, rels, parts, args, findings):
+def svg_numbers(raw):
+    if not re.fullmatch(rf"\s*{NUMBER}(?:(?:\s*,\s*|\s+|(?=[+-])){NUMBER})*\s*", raw):
+        raise ValueError(f"invalid SVG numeric list {raw!r}")
+    values = [float(value) for value in re.findall(NUMBER, raw)]
+    if not all(map(math.isfinite, values)):
+        raise ValueError("nonfinite SVG coordinate")
+    return values
+
+
+def compose(outer, inner):
+    sx, sy, tx, ty = outer
+    a, b, x, y = inner
+    return sx * a, sy * b, sx * x + tx, sy * y + ty
+
+
+def svg_transform(node):
+    raw = node.get("transform", "")
+    calls = list(re.finditer(r"([A-Za-z]+)\s*\(([^()]*)\)", raw))
+    if re.sub(r"[A-Za-z]+\s*\([^()]*\)|[\s,]", "", raw):
+        raise ValueError(f"invalid SVG transform {raw!r}")
+    mapping = (1., 1., 0., 0.)
+    for call in calls:
+        kind, values = call.groups()
+        v = svg_numbers(values)
+        if kind == "translate" and len(v) in (1, 2):
+            step = (1., 1., v[0], v[1] if len(v) == 2 else 0.)
+        elif kind == "scale" and len(v) in (1, 2):
+            step = (v[0], v[-1], 0., 0.)
+        elif kind == "matrix" and len(v) == 6 and v[1] == v[2] == 0:
+            step = (v[0], v[3], v[4], v[5])
+        else:
+            raise ValueError(f"unsupported SVG transform {call[0]!r}")
+        mapping = compose(mapping, step)
+    if not all(map(math.isfinite, mapping)) or not all(mapping[:2]):
+        raise ValueError("singular or nonfinite SVG transform")
+    return mapping
+
+
+def svg_viewport(root, w, h):
+    if "viewBox" not in root.attrib:
+        return (25.4 / 96, 25.4 / 96, 0., 0.)
+    x, y, vw, vh = svg_numbers(root.get("viewBox"))
+    if min(vw, vh) <= 0:
+        raise ValueError("SVG viewBox dimensions must be positive")
+    sx, sy = w / vw, h / vh
+    alignment = root.get("preserveAspectRatio", "xMidYMid meet").split()
+    if alignment in (["none"], ["none", "meet"]):
+        return (sx, sy, -x * sx, -y * sy)
+    if len(alignment) not in (1, 2) or (len(alignment) == 2 and alignment[1] != "meet"):
+        raise ValueError("unsupported or cropped SVG viewport")
+    match = re.fullmatch(r"x(Min|Mid|Max)Y(Min|Mid|Max)", alignment[0])
+    if not match:
+        raise ValueError("unsupported SVG preserveAspectRatio")
+    s = min(sx, sy)
+    offsets = {"Min": 0., "Mid": 0.5, "Max": 1.}
+    return (s, s, (w - vw * s) * offsets[match[1]] - x * s,
+            (h - vh * s) * offsets[match[2]] - y * s)
+
+
+def local_rect(node):
+    if any(svg_numbers(node.get(a, "0")) != [0.] for a in ("rx", "ry")):
+        raise ValueError("rounded SVG rectangle cannot establish a box")
+    x, y, w, h = (float_value(node.get(a, "0")) for a in ("x", "y", "width", "height"))
+    if min(w, h) <= 0:
+        raise ValueError("SVG rectangle dimensions must be positive")
+    return x, y, w, h
+
+
+def float_value(raw):
+    value, = svg_numbers(raw)
+    return value
+
+
+def background_rect(node):
+    if node.tag == SVG + "rect":
+        return local_rect(node)
+    raw = node.get("d", "")
+    tokens = re.findall(rf"{NUMBER}|[A-Za-z]", raw)
+    if re.sub(rf"{NUMBER}|[A-Za-z]|[\s,]", "", raw):
+        raise ValueError("invalid SVG axis background path")
+    points = [(0., 0.)]
+    command = None
+    while tokens:
+        if tokens[0].isalpha():
+            command = tokens.pop(0)
+        if command in ("Z", "z") and not tokens:
+            break
+        x, y = points[-1]
+        if command in ("M", "m", "L", "l"):
+            if (len(points) == 1) != (command in ("M", "m")):
+                raise ValueError("SVG axis background must have a single subpath")
+            dx, dy = (float_value(tokens.pop(0)) for _ in range(2))
+            points.append((dx + x, dy + y) if command.islower() else (dx, dy))
+            command = "l" if command.islower() else "L"
+        elif command in ("H", "h", "V", "v") and len(points) > 1:
+            value = float_value(tokens.pop(0))
+            points.append({"H": (value, y), "h": (x + value, y),
+                           "V": (x, value), "v": (x, y + value)}[command])
+        else:
+            raise ValueError("SVG axis background must be a rectangular path")
+    points = points[1:]
+    if len(points) == 5 and points[-1] == points[0]:
+        points.pop()
+    if len(points) != 4 or len(set(points)) != 4 or not all(
+        (a[0] == b[0]) != (a[1] == b[1]) for a, b in zip(points, points[1:] + points[:1])
+    ):
+        raise ValueError("SVG axis background must have four rectangular corners")
+    xs, ys = zip(*points)
+    return min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)
+
+
+def transform_box(box, mapping):
+    x, y, w, h = box
+    sx, sy, tx, ty = mapping
+    result = (sx * (x if sx > 0 else x + w) + tx, sy * (y if sy > 0 else y + h) + ty,
+              abs(sx) * w, abs(sy) * h)
+    if not all(map(math.isfinite, result)) or min(result[2:]) <= 0:
+        raise ValueError("transformed box dimensions must be finite and positive")
+    return result
+
+
+def box_ratio(box):
+    ratio = box[3] / box[2]
+    if not math.isfinite(ratio) or ratio <= 0:
+        raise ValueError("box aspect ratio must be finite and positive")
+    return ratio
+
+
+def close_geometry(a, b):
+    return all(abs(x - y) <= GEOMETRY_TOL_MM for x, y in zip(a, b))
+
+
+def svg_mapping(node, root, viewport):
+    chain = [*reversed(list(node.iterancestors())), node]
+    if not chain or chain[0] is not root or any(n.tag == SVG + "svg" for n in chain[1:]):
+        raise ValueError("nested SVG viewport requires explicit reconstruction")
+    mapping = viewport
+    for parent in chain:
+        if (parent.tag in {SVG + name for name in ("defs", "symbol", "switch", "foreignObject")}
+                or parent.get("mask", "none") != "none" or parent.get("filter", "none") != "none"
+                or parent.get("display") == "none" or parent.get("visibility") in ("hidden", "collapse")
+                or any(parent.get(a) is not None for a in ("transform-origin", "transform-box", "clip"))):
+            raise ValueError("SVG geometry has an unsupported container, effect or transform origin")
+        # The outermost SVG transform acts on the viewport, not in viewBox units.
+        if parent is root and parent.get("transform"):
+            raise ValueError("unsupported transform on the root SVG viewport")
+        mapping = compose(mapping, svg_transform(parent))
+    return mapping
+
+
+def svg_axis_box(group, root, ids, viewport, canvas):
+    marked = [n for n in group if n.get("data-axes-background") is not None]
+    children = [n for n in group if isinstance(n.tag, str)]
+    if len(marked) > 1 or not children:
+        raise ValueError("missing or ambiguous SVG axis background")
+    background = marked[0] if marked else children[0]
+    if background.tag == SVG + "g" and re.fullmatch(r"patch_\d+", background.get("id", "")):
+        patches = [n for n in background if isinstance(n.tag, str)]
+        if len(patches) != 1:
+            raise ValueError("SVG axis background patch must contain one rectangle or path")
+        background = patches[0]
+    if background.tag not in (SVG + "rect", SVG + "path"):
+        raise ValueError("missing SVG axis background rect or path")
+    if any(n.get("clip-path", "none") != "none" for n in group.iterancestors()):
+        raise ValueError("ancestor clip prevents reconstruction of the SVG axis box")
+    box = transform_box(background_rect(background), svg_mapping(background, root, viewport))
+    clips = {}
+    for owner in group.iter(SVG + "*"):
+        clip = owner.get("clip-path", "none")
+        if clip == "none":
+            continue
+        match = re.fullmatch(r"url\(\s*#([^\s)]+)\s*\)", clip)
+        if not match or match[1] not in ids:
+            raise ValueError("missing or unsupported SVG clip-path reference")
+        path = ids[match[1]]
+        if path.tag != SVG + "clipPath" or path.get("clipPathUnits", "userSpaceOnUse") != "userSpaceOnUse":
+            raise ValueError("SVG clipPath must use userSpaceOnUse coordinates")
+        rectangles = [n for n in path if isinstance(n.tag, str)]
+        if len(rectangles) != 1:
+            raise ValueError("SVG clipPath must contain one rectangle")
+        rect = rectangles[0]
+        if rect.tag != SVG + "rect" or any(
+            n.get(a, "none") != "none" for n in (path, rect) for a in ("clip-path", "mask", "filter")
+        ):
+            raise ValueError("SVG clipPath must contain one unclipped rectangle")
+        mapping = svg_mapping(owner, root, viewport)
+        mapping = compose(compose(mapping, svg_transform(path)), svg_transform(rect))
+        clips[(match[1], mapping)] = transform_box(local_rect(rect), mapping)
+    if not clips or any(not close_geometry(box, clip) for clip in clips.values()):
+        raise ValueError("SVG clipPath rectangle is missing or disagrees with the axis background")
+    x, y, w, h = box
+    if min(x, y) < -GEOMETRY_TOL_MM or x + w > canvas[0] + GEOMETRY_TOL_MM or y + h > canvas[1] + GEOMETRY_TOL_MM:
+        raise ValueError("SVG axis box is cropped by the source canvas")
+    return box
+
+
+def manifest_numbers(entry, key, size, positive_from):
+    values = entry.get(key)
+    if (not isinstance(values, list) or len(values) != size
+            or any(type(v) not in (float, int) or not math.isfinite(v) for v in values)
+            or min(values[positive_from:]) <= 0):
+        raise ValueError(f"{key} must contain {size} finite numbers and positive dimensions")
+    return values
+
+
+def figure_entries(manifest, stories, findings):
+    entries = {}
+    labels = set()
+    figures = manifest.get("figures") if isinstance(manifest, dict) else None
+    if not isinstance(figures, list):
+        findings.append("figure manifest must provide a figures array")
+        return entries
+    for entry in figures:
+        label = entry.get("figure_id") if isinstance(entry, dict) else None
+        index = entry.get("word_image_index") if isinstance(entry, dict) else None
+        story = entry.get("word_part", DOC) if isinstance(entry, dict) else None
+        if not isinstance(label, str) or not label.strip() or type(index) is not int or index < 1:
+            findings.append(f"figure_id {label!r}: expected a figure ID and positive word_image_index")
+        elif not isinstance(story, str) or story not in stories:
+            findings.append(f"figure_id {label!r}: word_part has no Word story")
+        elif index in entries.get(story, {}) or label in labels:
+            findings.append(f"figure_id {label!r}: duplicate figure ID or placement index")
+        else:
+            entries.setdefault(story, {})[index] = entry
+            labels.add(label)
+    return entries
+
+
+def figure_sources(entry, directory):
+    hashes = entry.get("sha256")
+    if not isinstance(hashes, dict):
+        raise ValueError("sha256 must provide png and svg file digests")
+    blobs = {}
+    for kind in ("png", "svg"):
+        name = entry.get(f"source_{kind}")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"source_{kind} must identify a file")
+        expected = hashes.get(kind)
+        if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", expected):
+            raise ValueError(f"sha256.{kind} must be a SHA-256 digest")
+        blobs[kind] = (directory / name).read_bytes()
+        if hashlib.sha256(blobs[kind]).hexdigest() != expected.lower():
+            raise ValueError(f"source_{kind} SHA-256 differs from the figure manifest")
+    root = xml(blobs["svg"])
+    if root.tag != SVG + "svg" or any(isinstance(node, E._Entity) for node in root.iter()):
+        raise ValueError("source_svg must contain an SVG root and no unresolved entities")
+    canvas = tuple(length_mm(root.get(dim)) for dim in ("width", "height"))
+    if not close_geometry(canvas, manifest_numbers(entry, "canvas_mm", 2, 0)) or min(canvas) <= 0:
+        raise ValueError(f"SVG canvas {canvas} mm differs from canvas_mm or is nonpositive")
+    png = blobs["png"]
+    if png[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" or len(png) < 33:
+        raise ValueError("source_png lacks a PNG IHDR")
+    px, py = (int.from_bytes(png[i:i + 4], "big") for i in (16, 20))
+    if (min(px, py) <= 0
+            or abs(py * canvas[0] - px * canvas[1]) > (canvas[0] + canvas[1]) / 2 + 1e-6):
+        raise ValueError("source_png and SVG canvas have different proportions beyond pixel rounding")
+    for style in root.xpath(".//svg:style/text() | .//@style", namespaces={"svg": SVG[1:-1]}):
+        if GEOMETRY_CSS.search(re.sub(r"/\*.*?\*/", "", style, flags=re.S)):
+            raise ValueError("SVG CSS changes geometry, clipping or visibility")
+    if root.getroottree().xpath("/processing-instruction('xml-stylesheet')"):
+        raise ValueError("SVG external stylesheets prevent geometry verification")
+    if root.xpath(".//*[@data-figure-axes and not(normalize-space(@id))]"):
+        raise ValueError("SVG element marked data-figure-axes lacks an ID")
+    ids = {}
+    for node in root.xpath(".//*[@id]"):
+        name = node.get("id")
+        if name in ids:
+            raise ValueError(f"duplicate SVG ID {name!r}")
+        ids[name] = node
+    return root, ids, canvas, svg_viewport(root, *canvas)
+
+
+def word_picture(node, rels, parts, hashes):
+    pictures = node.findall(f"./{q('a', 'graphic')}/{q('a', 'graphicData')}/{PIC}pic")
+    if len(pictures) != 1 or len(xp(node, ".//a:blip")) != 1:
+        raise ValueError("expected one ungrouped DrawingML picture with a wp:extent")
+    picture = pictures[0]
+    blips = picture.findall(f"./{PIC}blipFill/{q('a', 'blip')}")
+    if len(blips) != 1:
+        raise ValueError("expected one DrawingML picture fill")
+    blip = blips[0]
+    extensions = blip.xpath("./a:extLst/a:ext/*", namespaces=NS)
+    vector = [e for e in extensions if E.QName(e).localname == "svgBlip"]
+    if len(vector) > 1:
+        raise ValueError("ambiguous embedded SVG alternate")
+    for image in [blip, *vector]:
+        reference = image.get(q("r", "embed"))
+        target, external = rels.get(reference, ("", True))
+        if image.get(q("r", "link")) is not None or external or not target.startswith("word/media/") or target not in parts:
+            raise ValueError("embedded figure requires an internal word/media relationship")
+        kind = Path(target).suffix.lower().lstrip(".")
+        if (kind not in ("png", "svg") or (image in vector and kind != "svg")
+                or hashlib.sha256(parts[target]).hexdigest() != hashes[kind].lower()):
+            raise ValueError(f"embedded {kind or 'image'} SHA-256 or format differs from the figure manifest")
+    if any(xp(node, path) for path in (".//a:tile", ".//a:custGeom", ".//a:scene3d", ".//a:sp3d")):
+        raise ValueError("unsupported tiled, shaped or 3D Word picture")
+    if any(g.get("prst") != "rect" for g in xp(node, ".//a:prstGeom")):
+        raise ValueError("Word picture geometry is not rectangular")
+    for rect in xp(node, ".//a:srcRect | .//a:fillRect"):
+        if any(int(value) != 0 for value in rect.attrib.values()):
+            raise ValueError(f"nonzero Word {E.QName(rect).localname} cannot be verified")
+    extents = xp(node, "./wp:extent")
+    if len(extents) != 1:
+        raise ValueError("picture must provide one wp:extent")
+    extent = extents[0]
+    size = tuple(int(extent.get(dim)) for dim in ("cx", "cy"))
+    if min(size) <= 0:
+        raise ValueError("nonpositive Word wp:extent")
+    transforms = xp(node, ".//a:xfrm")
+    if len(transforms) > 1:
+        raise ValueError("nested Word picture transforms cannot be verified")
+    flip_h = flip_v = False
+    if transforms:
+        transform = transforms[0]
+        if int(transform.get("rot", "0")) % 21600000:
+            raise ValueError("Word picture rotation cannot be verified")
+        off, ext = transform.find(q("a", "off")), transform.find(q("a", "ext"))
+        if (off is not None and any(int(off.get(a)) for a in ("x", "y"))) or (
+            ext is not None and tuple(int(ext.get(a)) for a in ("cx", "cy")) != size
+        ):
+            raise ValueError("Word a:xfrm offset or extent disagrees with wp:extent geometry")
+        flips = [transform.get(key, "0") for key in ("flipH", "flipV")]
+        if any(v not in ("0", "1", "false", "true") for v in flips):
+            raise ValueError("invalid Word picture flip")
+        flip_h, flip_v = (v in ("1", "true") for v in flips)
+    return (*(value / 36000 for value in size), flip_h, flip_v)
+
+
+def box_row(figure, panel=None, category=None):
+    return {"figure_id": figure, "panel_id": panel, "category": category, "src_box_mm": None,
+            "R_src": None, "placed_box_mm": None, "R_placed": None, "reasons": []}
+
+
+def audit_figure(node, rels, parts, entry, args):
+    rows = []
+    problems = []
+    placement = None
+    source = None
+    # Keep source metrics available when Word placement fails.
+    try:
+        source = figure_sources(entry, args.figure_dir)
+    except (OSError, ValueError, TypeError, OverflowError, E.XMLSyntaxError) as error:
+        problems.append(f"source: {error}")
+    if source is not None:
+        try:
+            placement = word_picture(node, rels, parts, entry["sha256"])
+        except (ValueError, TypeError, OverflowError) as error:
+            problems.append(f"placement: {error}")
+    figure = entry["figure_id"]
+    panels = entry.get("panels")
+    if not isinstance(panels, list) or not panels:
+        row = box_row(figure)
+        row["reasons"] = problems + ["missing or empty panels array"]
+        return [row]
+    axis_ids = set()
+    panel_ids = set()
+    for panel in panels:
+        panel = panel if isinstance(panel, dict) else {}
+        label, category, axis = (panel.get(key) for key in ("panel_id", "category", "svg_axes_id"))
+        row = box_row(figure, label, category)
+        row["reasons"].extend(problems)
+        rows.append(row)
+        try:
+            if not isinstance(label, str) or not label.strip() or label in panel_ids:
+                raise ValueError("missing or duplicate panel_id")
+            panel_ids.add(label)
+            if axis is not None:
+                if not isinstance(axis, str) or not axis.strip() or axis in axis_ids:
+                    raise ValueError("invalid or duplicate svg_axes_id")
+                axis_ids.add(axis)
+                if source is not None and (axis not in source[1] or source[1][axis].tag != SVG + "g"):
+                    raise ValueError(f"missing SVG axis group {axis!r}")
+            if category != "quantitative":
+                if not isinstance(category, str) or category not in EXEMPT_CATEGORIES:
+                    raise ValueError("missing or unknown panel category")
+                reason = panel.get("exemption_reason")
+                if not isinstance(reason, str) or not reason.strip():
+                    raise ValueError("exempt panel requires a nonempty exemption_reason")
+                if source is not None and axis is not None:
+                    root, ids, _, viewport = source
+                    svg_mapping(ids[axis], root, viewport)
+                row["exemption_reason"] = reason
+                continue
+            if axis is None:
+                raise ValueError("quantitative panel requires svg_axes_id")
+            declared = manifest_numbers(panel, "box_mm", 4, 2)
+            if source is None:
+                continue
+            root, ids, canvas, viewport = source
+            box = svg_axis_box(ids[axis], root, ids, viewport, canvas)
+            row.update(src_box_mm=box, R_src=box_ratio(box))
+            if placement is not None:
+                w, h, flip_h, flip_v = placement
+                sx = w / canvas[0] * (-1 if flip_h else 1)
+                sy = h / canvas[1] * (-1 if flip_v else 1)
+                placed = transform_box(box, (sx, sy, w if flip_h else 0., h if flip_v else 0.))
+                row.update(placed_box_mm=placed, R_placed=box_ratio(placed))
+            if not close_geometry(box, declared):
+                row["reasons"].append("measured SVG box differs from box_mm")
+            low, high = args.box_ratio_min, args.box_ratio_max
+            for key in ("R_src", "R_placed"):
+                ratio = row[key]
+                if ratio is not None and not low - 1e-12 <= ratio <= high + 1e-12:
+                    row["reasons"].append(f"{key} {ratio:.9f} outside [{low:g}, {high:g}]")
+        except (ValueError, TypeError, IndexError, OverflowError) as error:
+            row["reasons"].append(str(error))
+    if source is not None:
+        for axis, group in source[1].items():
+            if (group.tag == SVG + "g" and (re.fullmatch(r"axes_\d+", axis)
+                    or group.get("data-figure-axes") is not None) and axis not in axis_ids):
+                row = box_row(figure, axis)
+                row["reasons"].append("SVG axis group has no panel registration")
+                rows.append(row)
+    return rows
+
+
+def audit_images(root, rels, parts, args, findings, figure_entries=None):
     images = []
     entries = [entry for entry in args.assets.get("figures", []) if entry.get("word_image_index") is not None]
     by_id = {entry["word_image_index"]: entry for entry in entries}
     if len(by_id) != len(entries) or any(type(index) is not int or index < 1 for index in by_id):
         raise ValueError("Asset image indices must be unique positive integers")
-    nodes = xp(root, ".//wp:inline[.//a:blip and not(ancestor::mc:Fallback)] | "
-                     ".//wp:anchor[.//a:blip and not(ancestor::mc:Fallback)] | "
-                     ".//v:shape[v:imagedata and not(ancestor::w:object) and not(ancestor::mc:Fallback)]")
+    nodes = xp(root, PICTURES)
     for number, node in enumerate(nodes, 1):
         targets = []
         for ref in xp(node, ".//a:blip/@r:embed | .//a:blip/@r:link | .//v:imagedata/@r:id"):
@@ -390,6 +816,19 @@ def audit_images(root, rels, parts, args, findings):
         info = {"index": number, "location": location(node), "targets": targets,
                 "effective_min_pt": None, "typography": "unverified"}
         images.append(info)
+        if figure_entries is not None:
+            if number in figure_entries:
+                boxes = audit_figure(node, rels, parts, figure_entries[number], args)
+            else:
+                row = box_row(None)
+                row["reasons"].append("image placement is unregistered in the figure manifest")
+                boxes = [row]
+            for box in boxes:
+                box["status"] = "fail" if box["reasons"] else "pass"
+                if box["reasons"]:
+                    findings.append(f"image {number} figure ratio: {json.dumps(box, ensure_ascii=False)}")
+            info["box_ratio"] = {"status": "fail" if any(box["reasons"] for box in boxes) else "pass",
+                                 "panels": boxes}
         try:
             extents = xp(node, "./wp:extent")
             if extents:
@@ -453,6 +892,17 @@ def audit_images(root, rels, parts, args, findings):
             findings.append(f"image {number}: {error}")
     for number in sorted(by_id.keys() - set(range(1, len(images) + 1))):
         findings.append(f"asset manifest image index {number} has no placement")
+    if figure_entries is not None:
+        for index in sorted(figure_entries.keys() - set(range(1, len(images) + 1))):
+            findings.append(f"figure_id {figure_entries[index]['figure_id']!r}: image index {index} has no placement")
+        # Picture-bearing elements outside the placement inventory have no reliable extent.
+        inventory = set(nodes)
+        for image in xp(root, ".//a:blip | .//v:imagedata | .//v:image"):
+            ancestors = list(image.iterancestors())
+            if any(parent in inventory or parent.tag in (q("w", "object"), q("mc", "Fallback"))
+                   for parent in ancestors):
+                continue
+            findings.append(f"{location(image)}: embedded image outside a supported Word placement")
     return images
 
 
@@ -461,8 +911,9 @@ def audit(args):
     issues, terms, namespaces, images = [], [], {}, []
     math_objects, citations, bibliography_fields = 0, 0, 0
     all_citation_ids = set()
-    roots = {name: xml(blob) for name, blob in parts.items() if re.fullmatch(
-        r"word/(?:document|header\d+|footer\d+|footnotes|endnotes|comments)\.xml", name)}
+    roots = {name: xml(blob) for name, blob in parts.items() if STORY.fullmatch(name)}
+    ratio_entries = (figure_entries(args.figure_manifest, roots, issues)
+                     if getattr(args, "figure_dir", None) is not None else None)
     root = roots[DOC]
     if root.tag != q("w", "document"):
         raise ValueError("Expected transitional WordprocessingML document root")
@@ -526,7 +977,9 @@ def audit(args):
                     if found:
                         terms.append({"part": part, "location": location(paragraph),
                                       "rule": term, "match": found[0]})
-        for info in audit_images(tree, rels, parts, args if part == DOC else args.without_assets, issues):
+        story_entries = ratio_entries.get(part, {}) if ratio_entries is not None else None
+        for info in audit_images(tree, rels, parts, args if part == DOC else args.without_assets,
+                                 issues, story_entries):
             images.append({"part": part, **info})
     count = abstract_words(blocks, args)
     if count is None and args.require_abstract:
@@ -547,6 +1000,9 @@ def main():
     parser.add_argument("docx", type=Path)
     parser.add_argument("--json", nargs="?", const="-", metavar="PATH", help="JSON to stdout or a new file")
     parser.add_argument("--assets", type=Path, help="figure manifest scoped to the main story")
+    parser.add_argument("--figure-manifest", type=Path, help="enable the dual-end per-box aspect-ratio gate")
+    parser.add_argument("--box-ratio-min", type=float, default=0.82)
+    parser.add_argument("--box-ratio-max", type=float, default=0.88)
     parser.add_argument("--terms", type=Path, help="JSON object mapping term labels to regexes")
     parser.add_argument("--fail-terms", action="store_true")
     parser.add_argument("--require-figure-typography", action="store_true")
@@ -565,6 +1021,11 @@ def main():
         asset_path = args.assets
         args.assets = get_json(asset_path) if asset_path else {}
         args.asset_dir = asset_path.resolve().parent if asset_path else Path.cwd()
+        args.figure_dir = args.figure_manifest.resolve().parent if args.figure_manifest else None
+        if args.figure_dir is not None:
+            args.figure_manifest = get_json(args.figure_manifest)
+            if not (0 < args.box_ratio_min <= args.box_ratio_max < math.inf):
+                raise ValueError("box ratio bounds must be finite, positive and ordered")
         if args.abstract_max < 1 or not math.isfinite(args.min_effective_pt) or args.min_effective_pt <= 0:
             raise ValueError("Abstract limit and minimum effective font must be positive")
         args.terms = {name: re.compile(regex, re.I)

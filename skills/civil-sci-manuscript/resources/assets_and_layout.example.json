@@ -4,11 +4,19 @@
   "physical_unit": "mm",
   "figures": [
     {
-      "asset_id": "figure-load-response",
+      "asset_id": "Fig01",
+      "figure_id": "Fig01",
       "word_image_index": 1,
       "caption_anchor": "Figure 1",
       "target_document": "main",
-      "svg": "figures/load-response.svg",
+      "svg": "figures/Fig01.svg",
+      "source_png": "figures/Fig01.png",
+      "source_svg": "figures/Fig01.svg",
+      "sha256": {
+        "png": "0000000000000000000000000000000000000000000000000000000000000000",
+        "svg": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "canvas_mm": [168, 76],
       "source_width_mm": 168,
       "source_min_pt": null,
       "min_effective_pt": 8.5,
@@ -19,14 +27,22 @@
       "no_text": false,
       "panels": [
         {
-          "panel_id": "primary-response",
+          "panel_id": "panel_a",
           "letter": "a",
-          "data_key": "measured-displacement"
+          "data_key": "series_a",
+          "category": "quantitative",
+          "svg_axes_id": "axes_1",
+          "box_mm": [14, 10, 60, 51],
+          "exemption_reason": null
         },
         {
-          "panel_id": "model-response",
+          "panel_id": "panel_b",
           "letter": "b",
-          "data_key": "predicted-displacement"
+          "data_key": "layout_b",
+          "category": "schematic",
+          "svg_axes_id": "axes_2",
+          "box_mm": null,
+          "exemption_reason": "Illustrates the test layout without quantitative axes."
         }
       ],
       "sources": {
@@ -42,6 +58,33 @@
         "annotations": 8.5
       },
       "exception": null
+    },
+    {
+      "asset_id": "Fig02",
+      "figure_id": "Fig02",
+      "word_image_index": 2,
+      "caption_anchor": "Figure 2",
+      "target_document": "main",
+      "source_png": "figures/Fig02.png",
+      "source_svg": "figures/Fig02.svg",
+      "sha256": {
+        "png": "0000000000000000000000000000000000000000000000000000000000000000",
+        "svg": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "canvas_mm": [120, 80],
+      "placed_width_mm": 120,
+      "no_text": true,
+      "panels": [
+        {
+          "panel_id": "panel_a",
+          "letter": "a",
+          "data_key": "photo_a",
+          "category": "photo",
+          "svg_axes_id": null,
+          "box_mm": null,
+          "exemption_reason": "Preserves the photograph's native proportions."
+        }
+      ]
     }
   ],
   "tables": [

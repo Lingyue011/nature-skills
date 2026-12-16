@@ -29,7 +29,7 @@ Invoke via `$civil-sci-manuscript` in Codex CLI or `/civil-sci-manuscript` in An
 $env:PYTHONDONTWRITEBYTECODE = '1'
 python -B -m pip install lxml 'Pillow>=10' 'PyMuPDF>=1.24.4'
 $tool = Join-Path '.agents/skills/civil-sci-manuscript' 'scripts'
-python -B "$tool/audit_docx_health.py" 'draft.docx' --require-abstract --abstract-max 250 --json 'qa/static.json'
+python -B "$tool/audit_docx_health.py" 'draft.docx' --figure-manifest 'assets.json' --require-abstract --abstract-max 250 --json 'qa/static.json'
 python -B "$tool/normalize_tables.py" 'draft.docx' --dry-run --json 'qa/table-audit.json'
 python -B "$tool/zotero_tools.py" probe --api-only --limit 1
 powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "$tool/check_word_com_and_emf.ps1" -Docx 'draft.docx' -WorkDir 'qa' -ReportJson 'qa/word.json' -ExportEmfDir 'qa/emf'
