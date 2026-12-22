@@ -30,6 +30,8 @@ description: Guides civil engineering SCI manuscript planning, evidence-bound re
 5. 按 DOI 或 Zotero 键去重审计当前书目。
    确认目标刊先例是否支撑待写主张，按已有证据记录覆盖情况。
 
+先画出主问题与各组证据的对应关系，标明继承、修改、实现和本研究可支持的增量。用正式依据核对基准参数与有效域，记录版本、样本重叠风险和不可比项。
+
 **出阶段产物**：本轮期刊规格、输入清单、稿件范围、数值与资产锚点。
 
 ## Stage 1 · 正文与术语审校
@@ -46,6 +48,8 @@ description: Guides civil engineering SCI manuscript planning, evidence-bound re
 4. 以同一证据清单出摘要、结论、投稿信与 Highlights。
    导师审阅长句及投稿短句分开保存。逐字符核验投稿版。
 5. 原始数据、材料参数或指标口径如需修订，回到科研授权流程。
+
+对照原始批注逐条回指稿件位置。首处给出理解所需定义，检查推理是否被压页打断。基准和采用点用同版直接评价，按未舍入个例重算汇总。
 
 **出阶段产物**：修订文案、术语定位、证据与印刷值核对、投稿配套文案。
 
@@ -65,6 +69,8 @@ description: Guides civil engineering SCI manuscript planning, evidence-bound re
    授权后生成暂存表；复杂公式交作者定等价文本，再应用规范。
 6. 按四层 QA 比对数据与输出，再查字号、碰撞、留白和最终可见回读。
 
+按事件对齐试验与模型。拆分不同语义图例，标识重合与外推。表格先分数据表与公式容器，再按列定义排版。放大检查多值列、表注与图题。
+
 **出阶段产物**：可追溯图源、嵌入尺寸与有效字号证据、逐格回读和表格候选。
 
 ## Stage 3 · Zotero 与 MathType 活域
@@ -83,6 +89,8 @@ description: Guides civil engineering SCI manuscript planning, evidence-bound re
 5. 以主稿书目身份映射同步表册和补充材料标号。
    依据期刊要求决定附件有独立书目或沿用主稿编号。
 
+供体按出现顺序逐域比身份与定位。长式用短式阳性对照判别转换失败，拆分后核两段同页和唯一编号。
+
 **出阶段产物**：域和引用映射、刷新供体、保全对象的暂存稿。
 
 ## Stage 4 · 隔离总装、压页与 SI 分流
@@ -99,6 +107,8 @@ description: Guides civil engineering SCI manuscript planning, evidence-bound re
    测版心底部有效墨迹和制作全页缩略图。
 5. 主文、参考文献、补充材料和信件各记页数。若两节同页，记录重叠页。
    逐页目验页面边缘、公式、表格、图注和阴影，局部按印刷比例放大复查。
+
+分别记录正文阈值页和全稿查空结果。审计警告逐项判读。每次更换候选后重导受影响的文档，核对改页、邻页与页码引用，按最终哈希归档。
 
 **出阶段产物**：带候选哈希的静态和 Word QA、留白报告与跨文档分流映射。
 
@@ -142,3 +152,6 @@ description: Guides civil engineering SCI manuscript planning, evidence-bound re
 Python 执行时同时设置 `PYTHONDONTWRITEBYTECODE=1` 并用 `python -B`。
 依赖、安装位置、命令示例和退出码见 [快速上手](./README.md)。
 
+## 协作边界
+
+可选 `academic-humanizer` 只整理句法、语气与段落衔接，返回修改对照；其默认偏好第一人称 `we`，须由本 Skill 对照目标刊及作者语料复核土木工程客观第三人称语态与摘要零引文规则。可选 `nature-figure` 负责构图、样式及导出。二者都不属于安装依赖。本 Skill 按目标刊和本项目证据复核改写后的数值、限定、引文、实际置入尺寸及主补分工。涉及模型或评价变更时，交回科研流程裁决。

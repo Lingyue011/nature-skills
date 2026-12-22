@@ -15,7 +15,7 @@ from lxml import etree as E
 
 from audit_docx_health import (
     NOTE, atomic_package, location, q, read_package, regex_arg, report, serialize, signature,
-    table_issues, table_regions, xml, xp,
+    table_kind, table_inventory, table_issues, table_regions, xml, xp,
 )
 
 STORIES = re.compile(r"word/(?:document|header\d+|footer\d+|footnotes|endnotes)\.xml$")
@@ -174,6 +174,8 @@ def format_table(table):
 def border_issues(root):
     w = lambda tag: q("w", tag)
     for number, table in enumerate(xp(root, ".//w:tbl"), 1):
+        if table_kind(table) == "equation_container":
+            continue
         for edge, expected in (("top", "12"), ("bottom", "12"), ("left", "nil"),
                                ("right", "nil"), ("insideH", "nil"), ("insideV", "nil")):
             attr = "val" if expected == "nil" else "sz"
@@ -197,6 +199,11 @@ def border_issues(root):
             allowed = tag == "bottom" and row is header and row is not rows[-1]
             if not allowed and elm.get(w("val")) not in ("nil", "none"):
                 yield f"table {number} {location(elm)}: extra cell border"
+
+
+def protected_displays(root):
+    return [E.tostring(table, method="c14n") for table in xp(root, ".//w:tbl")
+            if table_kind(table) == "equation_container"]
 
 
 def checks(root, args):
@@ -225,6 +232,12 @@ def main():
         parts = read_package(args.docx)
         roots = {n: xml(blob) for n, blob in parts.items() if STORIES.fullmatch(n)}
         findings, changes = [], {}
+        inventory = [item for part, root in roots.items() for item in table_inventory(root, part)]
+        if args.apply:
+            protected = {part: protected_displays(root) for part, root in roots.items()}
+            for item in inventory:
+                if item["kind"] == "ambiguous":
+                    raise ValueError(f"Ambiguous OLE layout at {item['part']} {item['location']}")
         for part, root in roots.items():
             original = signature(root)
             regions = list(table_regions(root, args.note_pattern))
@@ -250,7 +263,10 @@ def main():
 
             def validate(package):
                 for part in changes:
-                    faults = checks(xml(package[part]), args)
+                    final = xml(package[part])
+                    if protected_displays(final) != protected[part]:
+                        raise ValueError(f"{part}: protected equation container changed")
+                    faults = checks(final, args)
                     if faults:
                         raise ValueError(f"{part}: {faults[0]}")
 
@@ -260,6 +276,8 @@ def main():
                 raise ValueError("Backup differs from the input snapshot")
             atomic_package(args.docx, parts, changes, output, validate)
         data = {"status": "fail" if findings else "pass", "tables": sum(len(xp(root, ".//w:tbl")) for root in roots.values()),
+                "table_inventory": inventory,
+                "table_counts": {k: sum(x["kind"] == k for x in inventory) for k in ("data", "equation_container", "ambiguous")},
                 "findings": findings, "modified_parts": list(changes)}
         report(data, args.json)
         return int(bool(findings))

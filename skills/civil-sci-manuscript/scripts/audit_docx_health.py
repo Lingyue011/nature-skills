@@ -176,8 +176,111 @@ def relationships(parts, part):
     return result
 
 
+def table_kind(table):
+    """Reserve only unmistakable numbered displays. Uncertain OLE layouts are audit-only."""
+    rows = xp(table, "./w:tr")
+    objects = xp(table, ".//o:OLEObject")
+    labels = xp(table, './/w:bookmarkStart[starts-with(@w:name,"ZEqnNum")]')
+    # Allow data tables with a marked text header and real body values, even
+    # when some cells embed equations. Never exempt every table containing OLE.
+    if not labels:
+        if not objects:
+            return "data"
+        if (len(rows) > 1 and xp(rows[0], './w:trPr/w:tblHeader[not(@w:val="0" or @w:val="false" or @w:val="off")]')
+                and visible(rows[0]).strip() and (len(rows) > 2 or not xp(rows[0], ".//w:object"))
+                and any(visible(row).strip() for row in rows[1:])):
+            return "data"
+    cells = [xp(row, "./w:tc") for row in rows]
+    possible = len(rows) in (1, 2) and all(len(row) == 3 for row in cells)
+    if not possible or len(objects) != len(rows) or len(labels) > 1:
+        return "ambiguous"
+    if xp(table, ".//w:tbl | .//m:oMath | .//w:drawing | .//w:pict | .//w:gridSpan | .//w:hMerge | .//w:trPr/w:tblHeader"):
+        return "ambiguous"
+    edges = xp(table, ".//w:tblBorders/* | .//w:tcBorders/* | .//w:pBdr/*")
+    if any(el.get(q("w", "val")) not in ("nil", "none") for el in edges):
+        return "ambiguous"
+    if xp(table, "./w:tblPr/w:tblStyle") and len(xp(table, "./w:tblPr/w:tblBorders/*")) < 6:
+        return "ambiguous"
+    if xp(table, ".//w:sym | .//w:altChunk | .//w:del | .//w:ins | .//w:subDoc"):
+        return "ambiguous"
+    if len(xp(table, ".//w:object")) != len(rows) or xp(table, ".//w:fldSimple | .//w:sdt"):
+        return "ambiguous"
+    for i, (pad, equation, number) in enumerate(cells):
+        if (visible(pad).strip() or visible(equation).strip() or xp(pad, ".//w:object") or
+                xp(equation, ".//w:instrText") or
+                len(xp(equation, './/w:object/o:OLEObject[@ProgID="Equation.DSMT4"]')) != 1):
+            return "ambiguous"
+        if xp(pad, ".//w:instrText") or xp(pad, "./w:tcPr/w:vMerge") or xp(equation, "./w:tcPr/w:vMerge"):
+            return "ambiguous"
+        if len(rows) == 1 and xp(number, "./w:tcPr/w:vMerge"):
+            return "ambiguous"
+        if len(rows) == 2:
+            merge = xp(number, "./w:tcPr/w:vMerge")
+            if len(merge) != 1 or merge[0].get(q("w", "val"), "continue") != ("restart" if not i else "continue"):
+                return "ambiguous"
+        if i and visible(number).strip():
+            return "ambiguous"
+    target = cells[0][2]
+    value = visible(target).strip()
+    if labels:
+        if (target not in labels[0].iterancestors() or not value or
+                value.startswith("(") != value.endswith(")")):
+            return "ambiguous"
+        if not re.fullmatch(r"\(?[A-Za-z]?(?:\.\s*)?\d+(?:\.\d+)*[a-z]?\)?", value):
+            return "ambiguous"
+    elif not re.fullmatch(r"\((?:S\.)?\d+\)", value):
+        return "ambiguous"
+    return "equation_container"
+
+
+def table_inventory(root, part):
+    for index, table in enumerate(xp(root, ".//w:tbl"), 1):
+        yield dict(part=part, table=index, kind=table_kind(table), location=location(table))
+
+
+LONG_DECIMAL = re.compile(r"(?<![\w.])[+−-]?(?:\d+)?\.\d{7,}(?![\w]|\.\d|\s*(?:[eE][+\-−]?\d|[×·x]\s*10))")
+NON_VALUES = re.compile(r"(?:https?://|www\.|(?:doi\s*:\s*)?10\.\d{4,9}/)\S+|\[[\d.,\s–-]+\]", re.I)
+
+
+def candidates(root, part, pattern):
+    def decimals(node, role, **where):
+        text = NON_VALUES.sub(" ", visible(node))
+        for hit in LONG_DECIMAL.finditer(text):
+            yield dict(rule="long_decimal", part=part, role=role, location=location(node),
+                       value=hit.group(), **where)
+
+    for label, region, _ in table_regions(root, pattern):
+        if region.tag == q("w", "p"):
+            yield from decimals(region, "note", table_label=label)
+            continue
+        by_column = {}
+        rows = xp(region, "./w:tr")
+        marked = xp(region, './w:tr/w:trPr/w:tblHeader[not(@w:val="0" or @w:val="false" or @w:val="off")]')
+        for i, row in enumerate(rows, 1):
+            header = bool(xp(row, './w:trPr/w:tblHeader[not(@w:val="0" or @w:val="false" or @w:val="off")]')) or (not marked and i == 1)
+            column = 1 + int(next(iter(xp(row, "./w:trPr/w:gridBefore/@w:val")), "0"))
+            for cell in xp(row, "./w:tc"):
+                span = int(next(iter(xp(cell, "./w:tcPr/w:gridSpan/@w:val")), "1"))
+                for para in xp(cell, "./w:p"):
+                    yield from decimals(para, "table", table_label=label, row=i, column=column)
+                    if header or span != 1 or xp(cell, "./w:tcPr/w:hMerge | ./w:tcPr/w:vMerge") or not visible(para).strip():
+                        continue
+                    for jc in xp(para, "./w:pPr/w:jc/@w:val"):
+                        by_column.setdefault(column, {}).setdefault(jc, []).append(i)
+                column += span
+        for col, values in by_column.items():
+            if len(values) > 1:
+                yield dict(rule="mixed_alignment", part=part, table_label=label,
+                           location=location(region), column=col, rows_by_alignment=values)
+    for para in xp(root, ".//w:p[not(ancestor::w:tbl)]"):
+        if re.match(r"^\s*Fig(?:ure)?\.?\s+[A-Z]?\d+(?:[.-]\d+)*\s*[.:–—]", visible(para), re.I):
+            yield from decimals(para, "figure_caption")
+
+
 def table_regions(root, note_pattern):
     for number, table in enumerate(xp(root, ".//w:tbl"), 1):
+        if table_kind(table) == "equation_container":
+            continue
         yield f"table {number}", table, 19
         note = table.getnext()
         while note is not None and note.tag == q("w", "p") and note_pattern.search(visible(note)):
@@ -884,6 +987,8 @@ def audit_images(root, rels, parts, args, findings, figure_entries=None):
                 raise ValueError("source size, font and scale must be positive")
             effective = source_min * placed_scale
             minimum = float(asset.get("min_effective_pt", args.min_effective_pt))
+            if not math.isfinite(minimum) or minimum <= 0:
+                raise ValueError("min_effective_pt must be finite and positive")
             info.update(source_width_mm=source_w, source_min_pt=source_min,
                         effective_min_pt=effective, typography="measured", threshold_pt=minimum)
             if effective + 1e-6 < minimum:
@@ -910,6 +1015,7 @@ def audit(args):
     parts = read_package(args.docx)
     issues, terms, namespaces, images = [], [], {}, []
     math_objects, citations, bibliography_fields = 0, 0, 0
+    inventory, notes, warnings = [], [], []
     all_citation_ids = set()
     roots = {name: xml(blob) for name, blob in parts.items() if STORY.fullmatch(name)}
     ratio_entries = (figure_entries(args.figure_manifest, roots, issues)
@@ -923,6 +1029,13 @@ def audit(args):
     ref_start, ref_end = reference_section(root, biblical, args.references_pattern, args.after_references)
     blocks = list(root.find(q("w", "body")))
     for part, tree in roots.items():
+        inventory.extend(table_inventory(tree, part))
+        for candidate in inventory:
+            if candidate["part"] == part and candidate["kind"] == "ambiguous":
+                warnings.append(dict(rule="ambiguous_layout", **candidate))
+        notes.extend(dict(part=part, label=label, location=location(node), prefix=visible(node)[:60])
+                     for label, node, size in table_regions(tree, args.note_pattern) if size == 17)
+        warnings.extend(candidates(tree, part, args.note_pattern))
         namespaces[part] = {"nsmap": {key or "(default)": val for key, val in tree.nsmap.items()},
                             "mc_ignorable": tree.get(q("mc", "Ignorable"))}
         issues.extend(f"{part}: {i}" for i in namespace_errors(tree))
@@ -957,8 +1070,13 @@ def audit(args):
                     if not isinstance(ident, str) or not ident or ident in all_citation_ids:
                         raise ValueError("missing or duplicate citationID")
                     all_citation_ids.add(ident)
-                    if not payload["citationItems"]:
+                    if not isinstance(payload["citationItems"], list) or not payload["citationItems"]:
                         raise ValueError("empty citationItems")
+                    if getattr(args, "require_zotero_uris", False):
+                        for item in payload["citationItems"]:
+                            uris = item.get("uris") if isinstance(item, dict) else None
+                            if not isinstance(uris, list) or not uris or any(not isinstance(u, str) or not u.strip() for u in uris):
+                                raise ValueError("missing Zotero URI")
                     if (not f.simple and f.separate is None) or not f.result.strip():
                         raise ValueError("empty citation cache")
                 except (ValueError, KeyError, TypeError) as error:
@@ -992,6 +1110,8 @@ def audit(args):
             "math_type_ole_count": math_objects, "zotero_citation_count": citations,
             "zotero_bibliography_fields": bibliography_fields,
             "bibliography_entry_paragraphs": bibliography_count(biblical, blocks, ref_start, ref_end),
+            "table_inventory": inventory, "table_counts": dict(Counter(r["kind"] for r in inventory)),
+            "note_count": len(notes), "note_matches": notes, "warnings": warnings,
             "namespaces": namespaces, "images": images, "term_candidates": terms, "findings": issues}
 
 
@@ -1009,6 +1129,7 @@ def main():
     parser.add_argument("--min-effective-pt", type=float, default=8.5)
     parser.add_argument("--width-tolerance-mm", type=float, default=0.15)
     parser.add_argument("--abstract-max", type=int, default=250)
+    parser.add_argument("--require-zotero-uris", action="store_true", help="require URI lists for all Zotero citation items")
     parser.add_argument("--require-abstract", action="store_true")
     parser.add_argument("--abstract-pattern", default=ABSTRACT, type=regex_arg)
     parser.add_argument("--abstract-end", default=ABSTRACT_END, type=regex_arg)

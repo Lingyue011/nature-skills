@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 <#
 .SYNOPSIS
 Audits a DOCX copy with a new Word COM instance and optionally exports page EMFs.
@@ -18,6 +18,7 @@ param(
     [Alias('h','?','-help')][switch]$Help,
     [Alias('Path')][string]$Docx,
     [string]$ReportJson,
+    [string]$BodyEndBookmark,
     [string]$ExportEmfDir,
     [string]$WorkDir = [IO.Path]::GetTempPath(),
     [ValidateRange(0, 99999)][int]$ExpectedPages = 0,
@@ -86,6 +87,41 @@ function Write-NewJson([string]$File, $Result) {
     finally { $stream.Dispose() }
 }
 
+function Test-OwnedWindow([long]$Handle, $ProcessInfo, $PriorIds, $Birth) {
+    if (-not $Handle -or !$ProcessInfo -or $ProcessInfo.Id -in $PriorIds) { return $false }
+    [uint32]$actual = 0
+    [void][ManuscriptWordPid]::GetWindowThreadProcessId([IntPtr]$Handle, [ref]$actual)
+    $live = Get-Process -Id $ProcessInfo.Id -ErrorAction SilentlyContinue
+    return ($actual -eq $ProcessInfo.Id -and $null -ne $live -and $live.StartTime -eq $Birth)
+}
+
+function Get-BodyPage($Doc, $Name, $Pages) {
+    if (!$Doc.Bookmarks.Exists($Name)) { throw "Missing body bookmark: $Name" }
+    $span = $Doc.Bookmarks.Item($Name).Range
+    if ($span.StoryType -ne 1) { throw "Bookmark outside main story: $Name" }
+    while ($span.End -gt $span.Start) {
+        $last = $Doc.Range(($span.End - 1), $span.End).Text
+        if ($last -notmatch '^[\s\x00-\x1f]*$') { break }
+        $span.End = $span.End - 1
+    }
+    if ($span.End -le $span.Start) { throw "Empty body bookmark: $Name" }
+    # wdActiveEndPageNumber counts from the document start, ignoring section numbering.
+    # Locate the physical start without GoTo, which can activate a hidden window.
+    $pos = [int]$span.End - 1
+    $physical = [int]$Doc.Range($pos,$pos).Information(3)
+    if ($physical -lt 1 -or $physical -gt $Pages) { throw 'Physical page unavailable.' }
+    $low = 0
+    $high = $pos
+    while ($low -lt $high) {
+        $mid = [int][Math]::Floor(($low + $high) / 2)
+        if ($Doc.Range($mid,$mid).Information(3) -lt $physical) { $low = $mid + 1 }
+        else { $high = $mid }
+    }
+    $result.body_page_start = $low
+    $result.body_last_position = $pos
+    return $physical
+}
+
 $word = $null
 $document = $null
 $owned = $null
@@ -139,6 +175,10 @@ public static class ManuscriptWordPid {
     $previous = @(Get-Process WINWORD -ErrorAction SilentlyContinue)
     $previousIds = @($previous | ForEach-Object Id)
     $result.preexisting_word_pids = $previousIds
+    $births = @($previous | ForEach-Object { "$($_.Id)/$($_.StartTime.Ticks)" })
+    $result.previous_identity = $births
+    $result.hwnd = $null
+    $result.pids_open = @()
     $started = Get-Date
     $createdWord = New-Object -ComObject Word.Application
     $currentSession = (Get-Process -Id $PID).SessionId
@@ -154,9 +194,14 @@ public static class ManuscriptWordPid {
     if ($proc.CommandLine -notmatch '(?i)[/-]Automation\b|[/-]Embedding\b') {
         throw 'New Word process was not started as an automation server.'
     }
+    $birth = $owned.StartTime
+    $result.owned_start = $birth.ToString('o')
     $word = $createdWord
     $result.owned_word_pid = $owned.Id
     $word.AutomationSecurity = 3
+    $result.automation_security = [int]$word.AutomationSecurity
+    if ($result.automation_security -ne 3) { throw 'Document macro protection unavailable.' }
+    $result.refresh_requested = [bool]$ZoteroRefresh
     $word.DisplayAlerts = 0
     $word.ScreenUpdating = $false
     $word.Visible = $false
@@ -167,10 +212,13 @@ public static class ManuscriptWordPid {
     $window = $document.ActiveWindow
     [void][ManuscriptWordPid]::GetWindowThreadProcessId([IntPtr][long]$window.Hwnd, [ref]$windowPid)
     if ($windowPid -ne $owned.Id) { throw "Word document window PID $windowPid differs from owned PID $($owned.Id)." }
-    $verifiedOwner = $true
     if ($word.Documents.Count -ne 1 -or $document.FullName -ine $copy -or $document.ReadOnly -ne $readOnly) {
         throw 'Unexpected Word document identity or open mode.'
     }
+    $result.hwnd = [long]$window.Hwnd
+    if (!(Test-OwnedWindow $result.hwnd $owned $previousIds $birth)) { throw 'Ownership changed during Open.' }
+    $verifiedOwner = $true
+    $result.pids_open = @(Get-Process WINWORD | ForEach-Object Id)
     $result.source_opened_read_only_copy = $readOnly
     $result.word_version = $word.Version
     $result.document_window_pid = [int]$windowPid
@@ -199,6 +247,8 @@ public static class ManuscriptWordPid {
         if ($ZoteroStaleRegex -and $document.Content.Text -notmatch $ZoteroStaleRegex) {
             throw 'The expected stale marker is absent before refresh.'
         }
+        $result.zotero_template = Join-Path $addin[0].Path $addin[0].Name
+        if ($ZoteroTemplate -and $result.zotero_template -ine $template) { throw 'Unexpected loaded Zotero template.' }
         $clock = [Diagnostics.Stopwatch]::StartNew()
         $null = $word.Run('ZoteroRefresh')
         do {
@@ -220,6 +270,10 @@ public static class ManuscriptWordPid {
     $window.View.Type = 3
     $document.Repaginate()
     $result.pages = [int]$document.ComputeStatistics(2)
+    if ($PSBoundParameters.ContainsKey('BodyEndBookmark')) {
+        $result.body_bookmark = $BodyEndBookmark
+        $result.body_last = Get-BodyPage $document $BodyEndBookmark $result.pages
+    }
     if ($ExpectedPages -and $result.pages -ne $ExpectedPages) {
         $result.findings += "Expected $ExpectedPages pages, found $($result.pages)."
     }
@@ -246,7 +300,7 @@ public static class ManuscriptWordPid {
         foreach ($shape in $range.InlineShapes) {
             if ($shape.Type -in @(3, 4)) { $hasPicture = $true }
         }
-        $paragraphs.Add([pscustomobject]@{range = $range; line = $line; picture = $hasPicture})
+        $paragraphs.Add([pscustomobject]@{range = $range; startpos = $range.Start; endpos = $range.End; line = $line; picture = $hasPicture})
         if ($heading -and $line) { $chapters.Add(@{title = $line; page = (Get-RangePage $range)}) }
         if ($hasPicture) { $objects.Add((Get-ParagraphPages $range)) }
         if ($null -eq $abstractStart) {
@@ -297,12 +351,15 @@ public static class ManuscriptWordPid {
     }
 
     foreach ($table in $document.Tables) {
-        $rowPages = Get-ParagraphPages $table.Range
+        $tableRange = $table.Range
+        $tabstart = $tableRange.Start
+        $tabend = $tableRange.End
+        $rowPages = Get-ParagraphPages $tableRange
         $entry = [ordered]@{first = $rowPages.first; last = $rowPages.last; caption = $null; notes = @()}
         $before = $null
         foreach ($item in $paragraphs) {
-            if ($item.range.End -le $table.Range.Start -and $item.line) { $before = $item; continue }
-            if ($item.range.Start -ge $table.Range.End -and $item.line) {
+            if ($item.endpos -le $tabstart -and $item.line) { $before = $item; continue }
+            if ($item.startpos -ge $tabend -and $item.line) {
                 if ($item.line -notmatch $TableNotePattern) { break }
                 $entry.notes += @{text = $item.line; pages = (Get-ParagraphPages $item.range)}
             }
@@ -364,20 +421,42 @@ public static class ManuscriptWordPid {
 } catch {
     $result.findings += ("Line {0}: {1}" -f $_.InvocationInfo.ScriptLineNumber, $_.Exception.Message)
 } finally {
-    if ($verifiedOwner) {
-        try { $document.Close(0) } catch { $result.findings += $_.Exception.Message }
+    try {
+        $mayQuit = $false
+        if ($verifiedOwner -and $document.FullName -ieq $copy -and
+            (Test-OwnedWindow $result.hwnd $owned $previousIds $birth)) {
+            $document.Close(0)
+            $mayQuit = $word.Documents.Count -eq 0
+        } elseif ($null -ne $word -and $null -eq $document -and $word.Documents.Count -eq 0) {
+            # Some Word builds expose no HWND until a document opens. Never infer it from PID alone.
+            $mayQuit = Test-OwnedWindow ([long]$word.Hwnd) $owned $previousIds $birth
+        }
+        if ($mayQuit -and $word.Documents.Count -eq 0) {
+            $word.Quit([ref]0)
+        } elseif ($null -ne $createdWord) {
+            $result.findings += 'Unsafe ownership or other documents present. Quit withheld.'
+        }
+    } catch { $result.findings += "Cleanup: $($_.Exception.Message)" }
+    $label = $item = $before = $paragraph = $shape = $table = $tableRange = $section = $setup = $addin = $null
+    $paragraphs = $window = $pane = $page = $range = $field = $document = $word = $null
+    if ($null -ne $createdWord) {
+        try { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($createdWord) }
+        catch { $result.findings += $_.Exception.Message }
+        $createdWord = $null
     }
-    if ($null -ne $word -and ($verifiedOwner -or $null -eq $document)) {
-        try { $word.Quit([ref]0) } catch { $result.findings += $_.Exception.Message }
-    }
-    $paragraphs = $window = $pane = $page = $range = $field = $document = $null
-    if ($null -ne $createdWord) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($createdWord) }
     [GC]::Collect()
     [GC]::WaitForPendingFinalizers()
+    [GC]::Collect()
     if ($null -ne $owned) {
-        try { $result.owned_word_exited = $owned.WaitForExit(4000) }
-        catch { $result.owned_word_exited = -not (Get-Process -Id $owned.Id -ErrorAction SilentlyContinue) }
-        if (-not $result.owned_word_exited) { $result.findings += "Owned Word PID $($owned.Id) remains active." }
+        try {
+            $result.initial_wait_exited = $owned.WaitForExit(4000)
+            $result.owned_word_exited = $result.initial_wait_exited
+            if (!$result.initial_wait_exited) {
+                $result.exit_retry_ms = 10000
+                $result.owned_word_exited = $owned.WaitForExit(10000)
+            }
+            if (!$result.owned_word_exited) { $result.findings += "Word PID $($owned.Id) still active. Recheck identity after host exit." }
+        } catch { $result.findings += "Exit not verified: $($_.Exception.Message)" }
     }
     if ($null -ne $lock) {
         if ($locked) { $lock.ReleaseMutex() }
@@ -395,6 +474,13 @@ public static class ManuscriptWordPid {
         if (-not $result.source_unchanged) { $result.findings += 'Input hash changed during audit.' }
     }
     if ($null -ne $previous) {
+        $after = @(Get-Process WINWORD -ErrorAction SilentlyContinue)
+        $result.pids_after = @($after | ForEach-Object Id)
+        $afterBirths = @($after | ForEach-Object { "$($_.Id)/$($_.StartTime.Ticks)" })
+        $result.after_identity = $afterBirths
+        if (@($births | Where-Object { $_ -notin $afterBirths }).Count) {
+            $result.findings += 'Pre-existing Word process identity changed.'
+        }
         $result.preexisting_word_pids_after = @(Get-Process WINWORD -ErrorAction SilentlyContinue |
             Where-Object Id -In $previousIds | ForEach-Object Id)
         if ($result.preexisting_word_pids_after.Count -ne $previousIds.Count) {

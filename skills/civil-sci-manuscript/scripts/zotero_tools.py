@@ -263,13 +263,14 @@ def parse_citations(root):
         if CITATION.match(field.code):
             payload = json.loads(field.code[field.code.index("{"):])
             ident = payload["citationID"]
-            if not ident or ident in citations:
+            if not isinstance(ident, str) or not ident.strip() or ident in citations:
                 raise GateError(f"Duplicate or missing citationID at {location(field.start)}")
             uri_lists = [item["uris"] for item in payload["citationItems"]]
             if not uri_lists or any(not isinstance(uris, list) or not uris or
-                                    any(not isinstance(uri, str) or not uri for uri in uris) for uris in uri_lists):
+                                    any(not isinstance(uri, str) or not uri.strip() for uri in uris) for uris in uri_lists):
                 raise GateError(f"Missing Zotero URI identity in citation {ident}")
-            identities = [tuple(sorted(uris)) for uris in uri_lists]
+            identities = [(tuple(uris), *(item.get(k, "") for k in ("locator", "label", "prefix", "suffix")))
+                          for item, uris in zip(payload["citationItems"], uri_lists, strict=True)]
             citations[ident] = (field, identities)
         elif BIBL.match(field.code):
             bibliography.append(field)
@@ -298,6 +299,10 @@ def transfer_citation(old, new):
     run_span(new)
     if not new.result.strip():
         raise GateError(f"{location(new.start)}: refreshed citation cache is empty")
+    for field in (old, new):
+        sep = field.separate.getparent()
+        if len(xp(sep, "./*[not(self::w:rPr)]")) != 1 or sep.getparent() is not field.end.getparent().getparent():
+            raise GateError(f"{location(sep)}: field separator must occupy its own run in the same container")
     if old.code == new.code and old.result == new.result:
         return
     old.instructions[0].text = new.code
@@ -307,8 +312,6 @@ def transfer_citation(old, new):
     end = old.end.getparent()
     source = new.separate.getparent()
     source_end = new.end.getparent()
-    if any(len(xp(edge, "./*[not(self::w:rPr)]")) != 1 for edge in (separator, source)):
-        raise GateError(f"{location(source)}: field separator shares a run with other content")
     parent = separator.getparent()
     source_parent = source.getparent()
     if parent is not end.getparent() or source_parent is not source_end.getparent():
@@ -385,8 +388,8 @@ def transplant(args):
     before = signature(clean)
     old, old_bibs = parse_citations(clean)
     new, new_bibs = parse_citations(refreshed)
-    if not old or old.keys() != new.keys() or any(old[ident][1] != new[ident][1] for ident in old):
-        raise GateError("Citation IDs or ordered Zotero URI sets differ")
+    if not old or list(old) != list(new) or any(old[ident][1] != new[ident][1] for ident in old):
+        raise GateError("Citation order, IDs, URIs or locator/affixes differ")
     if len(old_bibs) != 1 or len(new_bibs) != 1:
         raise GateError("Each input needs exactly one live main-story bibliography")
     if not new_bibs[0].result.strip():
@@ -395,6 +398,11 @@ def transplant(args):
     outgoing = bibliography_span(old_bibs[0], old_body)
     incoming = bibliography_span(new_bibs[0], new_body)
     old_rels, new_rels = relationships(original, DOC), relationships(donor, DOC)
+    for parts, rels in ((original, old_rels), (donor, new_rels)):
+        for name in ("footnotes", "endnotes"):
+            target = f"word/{name}.xml"
+            if target in parts and (target, False) not in rels.values():
+                raise GateError(f"Detached {name} part")
     for paragraph in incoming:
         for node in paragraph.iter():
             for attr, ref in node.attrib.items():
@@ -410,7 +418,7 @@ def transplant(args):
 
     def validate(package):
         actual, bibs = parse_citations(xml(package[DOC]))
-        if (actual.keys() != new.keys()
+        if (list(actual) != list(new)
                 or any((actual[ident][0].code, actual[ident][0].result, actual[ident][1])
                        != (item.code, item.result, identity) for ident, (item, identity) in new.items())
                 or len(bibs) != 1 or bibs[0].code != new_bibs[0].code or bibs[0].result != new_bibs[0].result):

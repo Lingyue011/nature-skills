@@ -42,7 +42,7 @@ python -B "$tool/audit_docx_health.py" 'draft.docx' --require-abstract --abstrac
 python -B "$tool/normalize_tables.py" 'draft.docx' --dry-run --json 'qa/table-audit.json'
 python -B "$tool/zotero_tools.py" probe --api-only --limit 1
 powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "$tool/check_word_com_and_emf.ps1" -Docx 'draft.docx' -WorkDir 'qa' -ReportJson 'qa/word.json' -ExportEmfDir 'qa/emf'
-python -B "$tool/measure_page_whitespace.py" 'qa/emf' --out-dir 'qa/pages' --check-pages '1-4'
+python -B "$tool/measure_page_whitespace.py" 'qa/emf' --out-dir 'qa/pages' --check-pages '1-4' --check-all-blank
 ```
 
 如使用虚拟环境，以该环境的 Python 替代 `python`。
@@ -68,3 +68,11 @@ PowerShell 用 `0` 表示通过、`1` 表示发现问题或运行异常。
 `--json` 可输出到标准输出或新文件，省略选项时依各脚本默认。
 字号未能从数据证明、定性证据未复核、插件未执行时，按各门报告实际状态。
 
+## 复核与更新
+
+同一候选先在独立目录运行，记录安装前各端相对路径及 SHA-256，备份并验证后再按变更清单复制。逐端核相对路径、字节和脚本入口。清单、测试稿、缓存不进安装目录。发现其他编辑时保留差异，回滚只恢复本次写入且仍匹配候选哈希的文件。
+
+- 直接执行 `scripts/` 内脚本，保持五个脚本同目录。`normalize_tables.py` 和 `zotero_tools.py` 复用 `audit_docx_health.py`。设置 `PYTHONDONTWRITEBYTECODE=1` 并用 `python -B`。PowerShell 跨版本启动时让子进程使用其自身模块路径，先确认 `Get-FileHash` 与 `Get-CimInstance` 可用。
+- `--require-zotero-uris` 核已有引文的 URI，另按预期计数验收。`--note-pattern` 与 Word 的 `-TableNotePattern` 应覆盖同一批相邻表注。比对 `note_matches`、`note_count`、`table_counts` 和 `warnings`。默认图字号下限 8.5 pt，逐图 `min_effective_pt` 优先，均须为正有限数。例外留审批依据。
+- 正文末尾用覆盖有效文字的主故事书签，传 `-BodyEndBookmark` 取 `body_last`。保留 `initial_wait_exited`、`owned_word_exited` 与 PID、启动时刻和窗口记录。原生刷新仅在明确要求且有受信任插件时单独运行。
+- `--check-pages` 只定留白计分页，`--check-all-blank` 另判全稿遮罩后无墨迹页。核对 `folio_candidates` 和 `blank_candidates`。有页码时用 `--masks` 传纸页点坐标，先确认未遮正文。`--json 文件` 由脚本直写 UTF-8，避免旧版 shell 重定向编码差异。

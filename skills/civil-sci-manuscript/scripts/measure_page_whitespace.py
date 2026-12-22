@@ -5,6 +5,7 @@ passed pages, 1 for threshold/empty-body failures, and 2 for unusable inputs.
 """
 
 import argparse
+import hashlib
 from collections import Counter
 from io import BytesIO
 import json
@@ -33,6 +34,13 @@ def emf_frame(path):
     if min(width, height) <= 0:
         raise ValueError(f"Missing physical EMF frame: {path.name}")
     return width, height
+
+
+def check_size(number, actual, expected):
+    # Both dimensions in pt. Same tolerance as the Word COM exporter.
+    for measured, declared in zip(actual, expected, strict=True):
+        if not math.isfinite(declared) or abs(measured - declared) > 3:
+            raise ValueError(f"Page {number}: physical size {actual} differs from {expected} pt")
 
 
 def emf_pages(directory, manifest):
@@ -69,6 +77,7 @@ def emf_pages(directory, manifest):
         width, height = float(entry["width"]), float(entry["height"])
         if min(width, height) <= 0 or not math.isclose(width / height, frame[0] / frame[1], rel_tol=0.025):
             raise ValueError(f"Page {entry['number']}: EMF and declared page aspect ratios differ")
+        check_size(entry["number"], frame, (width, height))
     return pages
 
 
@@ -87,6 +96,14 @@ def open_input(args):
         if [item["number"] for item in pages] != list(range(1, pdf.page_count + 1)):
             pdf.close()
             raise ValueError("PDF page indices differ from the page manifest")
+        try:
+            for page, entry in zip(pdf, pages, strict=True):
+                if "width" in entry or "height" in entry:
+                    check_size(entry["number"], (page.rect.width, page.rect.height),
+                               (float(entry["width"]), float(entry["height"])))
+        except Exception:
+            pdf.close()
+            raise
         return pdf, pages
     if not args.input.is_dir():
         raise ValueError("Input must be an EMF directory or a PDF")
@@ -145,13 +162,20 @@ def ink_tail(page, margins, masks, args):
             raise ValueError(f"Page {page.number + 1}: mask has zero or negative area")
         draw.rectangle((round(a * zoom) - pix.x, round(b * zoom) - pix.y,
                         round(c * zoom) - pix.x, round(d * zoom) - pix.y), fill=255)
-    binary = gray.point([1 if index < args.ink_cutoff else 0 for index in range(256)]).tobytes()
+    ink = gray.point([1 if index < args.ink_cutoff else 0 for index in range(256)])
+    bounds = ink.getbbox()
+    # A tiny isolated header/footer can be a folio. Do not remove real content
+    # without a caller-reviewed mask or silently treat a guess as a blank page.
+    possible_folio = bool(bounds and (bounds[2] - bounds[0]) <= zoom * 60
+                          and (bounds[3] - bounds[1]) <= zoom * 22
+                          and (bounds[1] >= pix.height * .88 or bounds[3] <= pix.height * .12))
+    binary = ink.tobytes()
     pixels = pix.width
     tail = next((i for i in range(pix.height - 1, -1, -1)
                  if sum(binary[i * pixels:(i + 1) * pixels]) >= args.min_ink_pixels), None)
     if tail is None:
-        return None, region
-    return min(region.y1, (pix.y + tail + 1) / zoom), region
+        return None, region, False
+    return min(region.y1, (pix.y + tail + 1) / zoom), region, possible_folio
 
 
 def parse_pages(value, count):
@@ -193,16 +217,34 @@ def measure(pdf, manifest, args):
         index = page.number + 1
         margins = margins_for(args, entry, page)
         masks = list(mask_map.get("all", [])) + list(mask_map.get(str(index), []))
-        tail, body = ink_tail(page, margins, masks, args)
+        tail, body, folio = ink_tail(page, margins, masks, args)
         start, end = (body.y0, body.y1) if args.basis == "body" else (page.rect.y0, page.rect.y1)
         blank = max(0, end - tail) / (end - start) if tail is not None else None
         state = ("unscored" if index not in selected else "empty" if tail is None else
                  "fail" if blank > args.max_blank_pct else "pass")
         rows.append({"page": index, "width_pt": page.rect.width, "height_pt": page.rect.height,
-                     "body_clip_pt": list(body), "last_ink_y_pt": tail, "blank_fraction": blank, "status": state})
+                     "body_clip_pt": list(body), "last_ink_y_pt": tail, "possible_folio_only": folio, "blank_fraction": blank, "status": state})
     scored = [row for row in rows if row["status"] != "unscored"]
     maximum = max((row["blank_fraction"] for row in scored if row["blank_fraction"] is not None), default=None)
-    return {"status": "fail" if any(row["status"] in ("fail", "empty") for row in scored) else "pass",
+    blank_pages = [row["page"] for row in rows if row["last_ink_y_pt"] is None]
+    failed = any(row["status"] in ("fail", "empty") for row in scored) or (args.check_all_blank and blank_pages)
+    meta = args.manifest or (args.input / "pages.json" if args.input.is_dir() else None)
+    sources = [args.input] if args.input.is_file() else [args.input / entry["file"] for entry in manifest]
+    sources.extend(p for p in (meta, args.masks) if p and p.is_file())
+    hashes = {}
+    for path in sources:
+        with path.open("rb") as stream:
+            sha = hashlib.sha256()
+            for chunk in iter(lambda: stream.read(1048576), b""):
+                sha.update(chunk)
+            hashes[str(path.resolve())] = sha.hexdigest()
+    return {"status": "fail" if failed else "pass", "blank_candidates": blank_pages,
+            "folio_candidates": [row["page"] for row in rows if row["possible_folio_only"]],
+            "input": str(args.input.resolve()), "source_sha256": hashes,
+            "manifest": str(meta.resolve()) if meta and meta.is_file() else None,
+            "ink_cutoff": args.ink_cutoff, "min_ink_pixels": args.min_ink_pixels,
+            "masks": mask_map, "margins_pt": args.margins_pt,
+            "check_pages": sorted(selected), "check_all_blank": args.check_all_blank,
             "basis": args.basis, "max_blank_fraction": maximum,
             "threshold": args.max_blank_pct, "dpi": args.dpi, "pages": rows}
 
@@ -214,6 +256,7 @@ def main():
     parser.add_argument("--manifest", type=Path, help="page canvas and section margins JSON")
     parser.add_argument("--max-blank-pct", type=float, default=0.35, help="fraction in [0,1]")
     parser.add_argument("--basis", choices=("page", "body"), default="page")
+    parser.add_argument("--check-all-blank", action="store_true", help="fail on zero ink even outside threshold pages")
     parser.add_argument("--check-pages", help="comma-separated physical page numbers/ranges, e.g. 1-4,7")
     parser.add_argument("--margins-pt", type=rectangle, help="left,top,right,bottom distances, excluding margin line numbers")
     parser.add_argument("--masks", type=Path, help='JSON "all" and/or page-number arrays of [x0,y0,x1,y1] in points')
@@ -235,6 +278,8 @@ def main():
             pdf.save(args.out_dir / "qa-pages.pdf", deflate=True, garbage=3)
             make_montage(pdf, result["pages"], args.columns, args.out_dir / "page-montage.png")
             (args.out_dir / "whitespace.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        if result["blank_candidates"]:
+            print("Blank candidates:", result["blank_candidates"], file=sys.stderr)
         counts = Counter(page["status"] for page in result["pages"])
         print(f"{len(result['pages'])} pages; {dict(counts)}; max blank fraction={result['max_blank_fraction']}")
         for page in result["pages"]:
